@@ -12,9 +12,6 @@ The framework introduces two key modules:
 1.  **Adaptive Multi-scale Suppression and Detection (AMSD)**: Employing a region-based alignment strategy to generate a reliable temporal prior even in texture-scarce scenes.
 2.  **Adaptive Spatiotemporal Fusion (ASF)**: Using an asymmetric architecture to effectively integrate the amplified temporal prior with single-frame appearance features.
 
-
-
-
 ## Installation
 
 ### Prerequisites
