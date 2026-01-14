@@ -19,7 +19,7 @@ logging.basicConfig(filename='adaptive_motion_compensate.log',
                     format='%(asctime)s %(levelname)s - %(message)s',
                     datefmt='%Y-%m-%d %H:%M:%S')
 
-from simple_tracking import (
+from AMSD_tracking import (
     adaptive_fusion_strategy, fuse_affine_matrices, motion_Diff, 
     MultiTracker, calculate_affine_transform_from_boxes, calculate_matrix_confidence
 )
