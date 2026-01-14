@@ -2,6 +2,8 @@
 
 This repository contains the implementation of the paper **"MISA: Multi-frame Infrared Signal Accumulation for Small Target Detection in Low-Texture Scenes"**.
 
+![](asset/MISA.png)
+
 ## Introduction
 
 Small infrared target detection remains inherently challenging due to the targets' small size and the absence of discriminative structural or textural features. **MISA** (Multi-frame Infrared Signal Accumulation) shifts the paradigm from background suppression to explicit target signal amplification. By robustly compensating for platform motion and coherently accumulating target energy across frames, MISA substantially improves the signal-to-noise ratio (SNR) in scenarios with relative motion.
@@ -9,6 +11,9 @@ Small infrared target detection remains inherently challenging due to the target
 The framework introduces two key modules:
 1.  **Adaptive Multi-scale Suppression and Detection (AMSD)**: Employing a region-based alignment strategy to generate a reliable temporal prior even in texture-scarce scenes.
 2.  **Adaptive Spatiotemporal Fusion (ASF)**: Using an asymmetric architecture to effectively integrate the amplified temporal prior with single-frame appearance features.
+
+
+
 
 ## Installation
 
