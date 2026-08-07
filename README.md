@@ -13,7 +13,7 @@ Infrared small targets provide weak appearance cues and are easily submerged by 
 1. **Region-based Temporal Prior Generation (RTPG):** aggregates sparse observations into support regions, jointly tracks multiple regions, and fuses regional motion estimates according to reliability to generate a temporal prior.
 2. **Prior-guided Asymmetric Fusion (PAF):** processes the temporal prior and appearance input through distinct branches and preserves temporal guidance while selectively incorporating appearance information.
 
-The current filenames `AMSD.py` and `AMSD_tracking.py` are retained for compatibility with earlier experiments; together they implement the RTPG preprocessing pipeline described in the current paper.
+The RTPG preprocessing pipeline is implemented by `RTPG.py` and `RTPG_tracking.py`.
 
 ## Results at a glance
 
@@ -96,10 +96,10 @@ names:
 
 ## Generate the RTPG temporal prior
 
-`AMSD.py` is the RTPG preprocessing CLI retained under its original filename. Point it at a directory whose immediate children are sequence directories:
+`RTPG.py` is the public temporal-prior preprocessing CLI. Point it at a directory whose immediate children are sequence directories:
 
 ```bash
-python AMSD.py \
+python RTPG.py \
     --input-dir /absolute/path/to/dataset_root/images/train \
     --gap 1
 ```
@@ -109,7 +109,7 @@ The default output for this example is `dataset_root/masks/train/<sequence>/`. R
 If the input directory itself contains frames, use `--single-sequence` and give the exact sequence output directory:
 
 ```bash
-python AMSD.py \
+python RTPG.py \
     --input-dir /path/to/one_sequence \
     --output-dir /path/to/dataset_root/masks/train/one_sequence \
     --single-sequence \
@@ -120,11 +120,11 @@ Use `--output-dir` for alternative priors such as `masks_gap2`. Select that dire
 
 ### Use the RTPG implementation as a library
 
-Most users should run `AMSD.py`. For custom RTPG pipelines, `AMSD_tracking.py` exposes lower-level functions:
+Most users should run `RTPG.py`. For custom pipelines, `RTPG_tracking.py` exposes lower-level functions:
 
 ```python
 import cv2
-from AMSD_tracking import motion_compensate
+from RTPG_tracking import motion_compensate
 
 previous = cv2.imread("previous.jpg", cv2.IMREAD_GRAYSCALE)
 current = cv2.imread("current.jpg", cv2.IMREAD_GRAYSCALE)
@@ -135,7 +135,7 @@ compensated, invalid_mask, average_motion, tracking_boxes = motion_compensate(
 )
 ```
 
-`adaptive_fusion_strategy()` and `MultiTracker` are also available for research code. `AMSD_tracking.py` is a library module and is not intended to be run directly.
+`adaptive_fusion_strategy()` and `MultiTracker` are also available for research code. `RTPG_tracking.py` is a library module and is not intended to be run directly.
 
 ## Training and validation
 

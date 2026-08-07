@@ -1643,4 +1643,4 @@ Features:
 """
 
 if __name__ == "__main__":
-    raise SystemExit("AMSD_tracking.py is a library module. Run `python AMSD.py --help` for the public CLI.")
+    raise SystemExit("RTPG_tracking.py is a library module. Run `python RTPG.py --help` for the public CLI.")
