@@ -1,7 +1,4 @@
 from pathlib import Path
-# from ultralytics import RTDETRDual as RTDETR
-from ultralytics import RTDETR as RTDETR
-# from ultralytics import YOLO as RTDETR
 device = "0"
 # import os
 # os.environ['WANDB_MODE'] = 'disabled'
@@ -10,6 +7,12 @@ device = "0"
 'batch', 'epochs', 'cache', 'save_json', 'half', 'v5loader', 
 'device', 'cfg', 'save', 'rect', 'plots':
 """
+
+
+def _rtdetr(model_path):
+    """Load the vendored model implementation only when an operation needs it."""
+    from ultralytics import RTDETR
+    return RTDETR(model_path)
 
 """
 https://docs.ultralytics.com/cfg/
@@ -67,7 +70,7 @@ def intersect_dicts(da, db, exclude=()):
 
 
 def train(path_yaml: str, data_path: str, init_weight="", device="0", project="", name="") -> None:
-    model = RTDETR(path_yaml)  # build a new model from scratch
+    model = _rtdetr(path_yaml)  # build a new model from scratch
     if (init_weight != ""):
         import torch
         ckpt = torch.load(init_weight, map_location='cpu')
@@ -77,7 +80,7 @@ def train(path_yaml: str, data_path: str, init_weight="", device="0", project=""
     model.train(data=data_path, epochs=50, imgsz=640, device=device, batch=16, project=project ,name=name, workers=4)
 
 def train_resume(init_weight: str, data_path: str, device="0")-> None:
-    model = RTDETR(init_weight)
+    model = _rtdetr(init_weight)
     print(init_weight)
     model.train(data=data_path, epochs=50, imgsz=640, device=device, batch=4, workers=4, resume=True, exist_ok=True)
 """
@@ -108,7 +111,7 @@ box	                True	        Show boxes in segmentation predictions
 
 
 def predict(path_yaml: str, img_path: str, device="cpu", name="") -> None:
-    model = RTDETR(path_yaml)
+    model = _rtdetr(path_yaml)
     name = "predict/" + name
     model.predict(img_path, conf=0.3, iou=0.45, device=device, save=True, save_conf=False, save_txt=False, name=name, show_conf=False,
                   show_labels=False, line_width=2, max_det=500)
@@ -132,7 +135,7 @@ split	            val	            dataset split to use for validation, i.e. 'val
 
 
 def val(weights: str, device="0", name="", dataset="", project = "") -> None:
-    model = RTDETR(weights)
+    model = _rtdetr(weights)
     if dataset != "":
         model.overrides['data'] = dataset
     name = "val-" + name
@@ -149,7 +152,7 @@ print model
 
 
 def printModel(path_yaml: str, model_type: str = "v8"):
-    model = RTDETR(path_yaml)
+    model = _rtdetr(path_yaml)
     # print(model.model)
 
 
@@ -169,11 +172,11 @@ nms	        False	            CoreML: add NMS
 
 
 def export(model_path: str, format: str = "onnx"):
-    model = RTDETR(model_path)
+    model = _rtdetr(model_path)
     success = model.export(format=format, half=False, opset=11, device="0", imgsz=(1088, 1920))
 
 def load_model(model_path: str):
-    model = RTDETR(model_path)
+    model = _rtdetr(model_path)
     return model
 
 import argparse
@@ -186,8 +189,8 @@ def main():
     parser.add_argument("--init_weight", type=str, default="", help="Path to the initial weights file")
     parser.add_argument("--project", type=str, default="runs", help="Project directory for saving results")
     parser.add_argument("--name", type=str, default="experiment", help="Experiment name")
-    parser.add_argument("--mode", type=str, default="predict", choices=["train", "train_resume", "val", "predict", "export", "track"], help="Mode of operation")
-    parser.add_argument("--testvideo_path", type=str, default="", help="Path to the test video or images (for predict/track)")
+    parser.add_argument("--mode", type=str, required=True, choices=["train", "train_resume", "val", "predict", "export"], help="Mode of operation")
+    parser.add_argument("--testvideo_path", type=str, default="", help="Path to the test video or images (for predict)")
     parser.add_argument("--pred_json", type=str, default="", help="Path to predictions JSON file (for eval)")
     parser.add_argument("--anno_json", type=str, default="", help="Path to annotations JSON file (for eval)")
     args = parser.parse_args()
@@ -210,5 +213,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-

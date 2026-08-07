@@ -13,7 +13,7 @@ from ultralytics.utils import LOCAL_RANK, NUM_THREADS, TQDM, colorstr, is_dir_wr
 
 from .augment import Compose, Format, Instances, LetterBox, classify_albumentations, classify_transforms, v8_transforms
 from .base import BaseDataset
-from .utils import HELP_URL, LOGGER, get_hash, img2label_paths, verify_image, verify_image_label
+from .utils import HELP_URL, LOGGER, get_hash, img2label_paths, img2prior_path, verify_image, verify_image_label
 
 # Ultralytics dataset *.cache version, >= 1.0.0 for YOLOv8
 DATASET_CACHE_VERSION = '1.0.3'
@@ -210,12 +210,12 @@ class YOLODataset(BaseDataset):
             """
             # print("im.shape:", im.shape)
             if isinstance(f, str):
-                filename = f.split("/")[-1]  # get filename
-                filename = filename.split(".")[0]  # remove extension
-                f_1 = f.replace("images", "masks").replace(filename, filename + "_mask")
+                f_1 = img2prior_path(f)
                 im_1 = cv2.imread(f_1) if Path(f_1).exists() else np.zeros(im.shape[:2], dtype=np.uint8)
                 if im_1 is not None and im_1.ndim == 3 and im_1.shape[2] == 3:  # if mask is RGB
                     im_1 = cv2.cvtColor(im_1, cv2.COLOR_BGR2GRAY)
+                if im_1 is not None and im_1.shape[:2] != im.shape[:2]:
+                    raise ValueError(f'RTPG prior shape {im_1.shape[:2]} does not match image shape {im.shape[:2]}: {f_1}')
 
             h0, w0 = im.shape[:2]  # orig hw
             if rect_mode:  # resize long side to imgsz while maintaining aspect ratio

@@ -330,7 +330,7 @@ def calculate_matrix_confidence(prev_box, curr_box, trajectory=None, template_co
     return max(0.1, min(1.0, confidence))  # Limit to range [0.1, 1.0]
 
 
-def adaptive_fusion_strategy(affine_matrices, confidences, scene_motion_level='medium'):
+def adaptive_fusion_strategy(affine_matrices, confidences, scene_motion_level='medium', motion_patterns=None):
     """
     Adaptively select fusion strategy, only considering moving targets
     
@@ -374,39 +374,59 @@ def adaptive_fusion_strategy(affine_matrices, confidences, scene_motion_level='m
     else:
         strategy_info = {'strategy': 'moving_objects_only', 'moving_count': len(moving_matrices)}
     
-    # Calculate confidence statistics
-    conf_values = list(moving_confidences.values()) if moving_confidences else [1.0]
-    avg_confidence = np.mean(conf_values)
-    conf_variance = np.var(conf_values)
-    
     strategy_info.update({
         'total_matrices': num_matrices,
         'used_matrices': len(moving_matrices),
-        'avg_confidence': avg_confidence,
-        'conf_variance': conf_variance,
         'scene_motion': scene_motion_level
     })
-    logging.info(f"Adaptive fusion strategy: total_matrices={num_matrices}, moving_matrices={len(moving_matrices)}")
-    logging.info(f"strategy_info: {strategy_info}")
 
-    # Select strategy based on confidence variance and average confidence
-    if conf_variance < 0.01:  # Confidence difference is very small
-        if avg_confidence > 0.8:
-            # High confidence, use simple average
+    pattern_ids = [tid for tid in moving_matrices if motion_patterns and tid in motion_patterns]
+    if len(pattern_ids) >= 2:
+        speeds = np.array([motion_patterns[tid].get('speed', 0.0) for tid in pattern_ids], dtype=float)
+        motion_types = [motion_patterns[tid].get('motion_type', 'unknown') for tid in pattern_ids]
+        speed_variance = float(np.var(speeds))
+        unique_types = set(motion_types)
+
+        if speed_variance < 1.0 and len(unique_types) == 1:
             method = 'simple_average'
-        else:
-            # Low confidence, use robust median
+            strategy_info['reason'] = f'uniform_motion (speed_var={speed_variance:.2f}, types={unique_types})'
+        elif 'accelerated' in unique_types and 'uniform' in unique_types:
+            method = 'decompose_fusion'
+            strategy_info['reason'] = f'mixed_motion_types ({unique_types})'
+        elif scene_motion_level == 'high' or speed_variance > 10.0:
             method = 'robust_median'
-    else:  # Confidence difference is relatively large
-        if max(conf_values) - min(conf_values) > 0.3:
-            # Large confidence difference, use weighted average
+            strategy_info['reason'] = f'high_motion_variance (speed_var={speed_variance:.1f})'
+        else:
+            method = 'weighted_average'
+            strategy_info['reason'] = f'speed_weighted (speed_var={speed_variance:.1f})'
+            # Only use matrices that have matching motion measurements. This keeps
+            # tracker IDs and weights aligned when a tracker has no trajectory yet.
+            moving_matrices = {tid: moving_matrices[tid] for tid in pattern_ids}
+            weight_sum = float(np.sum(speeds))
+            weights = np.full(len(speeds), 1.0 / len(speeds)) if weight_sum <= 0 else speeds / weight_sum
+            moving_confidences = {tid: float(weight) for tid, weight in zip(pattern_ids, weights)}
+            strategy_info['speed_weights'] = moving_confidences.copy()
+            strategy_info['used_matrices'] = len(moving_matrices)
+    else:
+        conf_values = list(moving_confidences.values()) if moving_confidences else [1.0]
+        avg_confidence = float(np.mean(conf_values))
+        conf_variance = float(np.var(conf_values))
+        strategy_info['avg_confidence'] = avg_confidence
+        strategy_info['conf_variance'] = conf_variance
+
+        if conf_variance < 0.01:
+            method = 'simple_average' if avg_confidence > 0.8 else 'robust_median'
+        elif max(conf_values) - min(conf_values) > 0.3:
             method = 'weighted_average'
         else:
-            # Medium difference, select based on scene motion level
             if scene_motion_level == 'high':
                 method = 'robust_median'
             else:
                 method = 'decompose_fusion'
+        strategy_info['reason'] = 'confidence_based_fallback'
+
+    logging.info(f"Adaptive fusion strategy: total_matrices={num_matrices}, moving_matrices={len(moving_matrices)}")
+    logging.info(f"strategy_info: {strategy_info}")
     
     strategy_info['selected_method'] = method
     
@@ -631,7 +651,7 @@ def display_fusion_comparison(frame2, fusion_masks, save_path=None):
     return result_img
 
 
-def generate_tracking_boxes(points, frame_shape, min_box_size=50, max_boxes=5):
+def generate_tracking_boxes(points, frame_shape, min_box_size=50, max_boxes=5, n_clusters=None):
     """
     Generate tracking boxes based on key points
     
@@ -675,12 +695,15 @@ def generate_tracking_boxes(points, frame_shape, min_box_size=50, max_boxes=5):
         # Many points, use clustering or spatial grouping to generate multiple boxes
         if SKLEARN_AVAILABLE:
             # Use K-means clustering
-            n_clusters = min(max_boxes, len(points) // 2)  # Each cluster contains at least 2 points
-            kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
+            if n_clusters is None:
+                cluster_count = min(max_boxes, len(points) // 2)
+            else:
+                cluster_count = max(1, min(int(n_clusters), len(points)))
+            kmeans = KMeans(n_clusters=cluster_count, random_state=42, n_init=10)
             cluster_labels = kmeans.fit_predict(points)
             
             boxes = []
-            for cluster_id in range(n_clusters):
+            for cluster_id in range(cluster_count):
                 cluster_points = points[cluster_labels == cluster_id]
                 if len(cluster_points) > 0:
                     box = _create_box_from_points(cluster_points, width, height, min_box_size)
@@ -992,10 +1015,15 @@ class MultiTracker:
                     )
                     self.matrix_confidences[tracker_id] = confidence
             
-            # Use adaptive strategy to fuse matrices
+            # Motion information must be available before adaptive fusion.
+            for tracker_id in valid_tracker_ids:
+                if tracker_id in self.trajectories:
+                    self.motion_patterns[tracker_id] = analyze_motion_pattern(self.trajectories[tracker_id])
+
             if len(self.affine_matrices) > 1:
                 self.global_affine, fusion_info = adaptive_fusion_strategy(
-                    self.affine_matrices, self.matrix_confidences
+                    self.affine_matrices, self.matrix_confidences,
+                    motion_patterns=self.motion_patterns
                 )
                 self.fusion_history.append(fusion_info)
                 
@@ -1005,12 +1033,6 @@ class MultiTracker:
             elif len(self.affine_matrices) == 1:
                 self.global_affine = list(self.affine_matrices.values())[0]
             
-            # Analyze motion patterns
-            for tracker_id in valid_tracker_ids:
-                if tracker_id in self.trajectories:
-                    trajectory = self.trajectories[tracker_id]
-                    self.motion_patterns[tracker_id] = analyze_motion_pattern(trajectory)
-        
         # Update tracker list, keep only active trackers
         self.trackers = active_trackers
         
@@ -1158,7 +1180,7 @@ def draw_tracking_boxes_with_trajectories(frame, boxes, tracker_ids, trajectorie
     return frame_with_boxes
 
 
-def motion_compensate(frame1, frame2):
+def motion_compensate(frame1, frame2, n_clusters=None):
     # grid-based KLT tracking
     lk_params = dict(winSize=(15, 15), maxLevel=3, criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
 
@@ -1215,7 +1237,7 @@ def motion_compensate(frame1, frame2):
         motion_distance.append(motion_distance0)
 
     # Generate tracking boxes
-    tracking_boxes = generate_tracking_boxes(points_new, frame2.shape)
+    tracking_boxes = generate_tracking_boxes(points_new, frame2.shape, n_clusters=n_clusters)
     frame_with_boxes = draw_tracking_boxes(frame_with_points, tracking_boxes)
 
     # Show drawing results (can be commented out to improve performance)
@@ -1288,10 +1310,10 @@ def motion_Diff(frame1, frame2):
     return open_demo, close_demo, tracking_boxes
 
 
-def main():
+def main(frame1_path, frame2_path):
     # Read two frames
-    frame1 = cv2.imread(r"D:\DataSet\3rd_Anti-UAV_train_val\images\train\01_1751_0250-1750\000002.jpg")
-    frame2 = cv2.imread(r"D:\DataSet\3rd_Anti-UAV_train_val\images\train\01_1751_0250-1750\000003.jpg")
+    frame1 = cv2.imread(str(frame1_path))
+    frame2 = cv2.imread(str(frame2_path))
     if frame1 is None or frame2 is None:
         print("Error: Could not read one of the images.")
         return
@@ -1313,7 +1335,7 @@ def main():
     cv2.waitKey(0)
     cv2.destroyAllWindows()
 
-def test_fusion_comparison():
+def test_fusion_comparison(frame1_path, frame2_path):
     """Test and compare effects of different fusion schemes"""
     def compare_fusion_methods(frame1, frame2):
         """Compare effects of different fusion methods"""
@@ -1385,8 +1407,8 @@ def test_fusion_comparison():
         return fusion_masks
     
     # Test single pair of images
-    frame1 = cv2.imread(r"D:\DataSet\3rd_Anti-UAV_train_val\images\train\01_1751_0250-1750\000002.jpg")
-    frame2 = cv2.imread(r"D:\DataSet\3rd_Anti-UAV_train_val\images\train\01_1751_0250-1750\000003.jpg")
+    frame1 = cv2.imread(str(frame1_path))
+    frame2 = cv2.imread(str(frame2_path))
     
     if frame1 is not None and frame2 is not None:
         fusion_masks = compare_fusion_methods(frame1, frame2)
@@ -1396,7 +1418,7 @@ def test_fusion_comparison():
         print("Cannot read test images")
 
 
-def test_calculate_affine_transform():
+def test_calculate_affine_transform(image_dir):
     def core_calculate_affine_transform(frame1, frame2):
         """Test function for calculating affine transform matrix"""
         if frame1 is None or frame2 is None:
@@ -1481,8 +1503,7 @@ def test_calculate_affine_transform():
         cv2.waitKey(0)
     
     # Read two frames
-    image_dir = r"D:\DataSet\3rd_Anti-UAV_train_val\images\train\01_1751_0250-1750"
-    image_list = sorted(glob.glob(os.path.join(image_dir, "*.jpg")))
+    image_list = sorted(glob.glob(os.path.join(str(image_dir), "*.jpg")))
     gap = 1  # Frames to skip
     for i in range(min(3, len(image_list) - gap)):  # Only process first 3 pairs for testing
         frame1 = cv2.imread(image_list[i])
@@ -1496,13 +1517,11 @@ def test_calculate_affine_transform():
 
 
 
-def demo_simple_tracking():
+def demo_simple_tracking(image_path):
     """Demonstrate simple tracking function"""
     # Read video or sequence frames
     
-    # Image sequence path
-    image_path = r"D:\DataSet\3rd_Anti-UAV_train_val\images\train\01_1751_0250-1750"
-    image_files = sorted(glob.glob(os.path.join(image_path, "*.jpg")))
+    image_files = sorted(glob.glob(os.path.join(str(image_path), "*.jpg")))
     
     if len(image_files) < 2:
         print("Need at least 2 images for tracking demo")
@@ -1624,10 +1643,4 @@ Features:
 """
 
 if __name__ == "__main__":
-    # Test fusion scheme comparison
-    print("Testing fusion scheme comparison feature...")
-    test_fusion_comparison()
-    
-    # Other tests
-    # demo_simple_tracking()
-    # test_calculate_affine_transform()
+    raise SystemExit("AMSD_tracking.py is a library module. Run `python AMSD.py --help` for the public CLI.")

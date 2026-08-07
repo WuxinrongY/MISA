@@ -1,9 +1,9 @@
 import cv2
 import numpy as np
 import os
-import glob
+import argparse
+from pathlib import Path
 from tqdm import tqdm
-import os
 import platform
 
 # Apply fix only for Windows
@@ -12,17 +12,23 @@ if platform.system() == "Windows":
 
 
 import logging
-logging.basicConfig(filename='adaptive_motion_compensate.log',   
-                    level=logging.WARNING,   
-                    filemode='a',   
-                    # format='%(asctime)s %(name)s [%(pathname)s line:%(lineno)d] - %(levelname)s - %(message)s',   
-                    format='%(asctime)s %(levelname)s - %(message)s',
-                    datefmt='%Y-%m-%d %H:%M:%S')
 
 from AMSD_tracking import (
     adaptive_fusion_strategy, fuse_affine_matrices, motion_Diff, 
     MultiTracker, calculate_affine_transform_from_boxes, calculate_matrix_confidence
 )
+
+
+def default_mask_directory(image_path):
+    """Replace the last ``images`` path component with ``masks``."""
+    path = Path(image_path).expanduser().resolve()
+    parts = list(path.parts)
+    try:
+        image_index = len(parts) - 1 - parts[::-1].index("images")
+    except ValueError:
+        return path.parent / "masks" / path.name
+    parts[image_index] = "masks"
+    return Path(*parts)
 
 
 def enhanced_fusion_comparison(frame1, frame2, affine_matrices, confidences, motion_patterns=None):
@@ -99,7 +105,7 @@ def enhanced_fusion_comparison(frame1, frame2, affine_matrices, confidences, mot
                 use_matrices = moving_matrices
                 use_confidences = moving_confidences
                 fused_matrix, fusion_info = adaptive_fusion_strategy(
-                    moving_matrices, moving_confidences
+                    moving_matrices, moving_confidences, motion_patterns=motion_patterns
                 )
                 selected_method = fusion_info.get('selected_method', 'unknown')
                 logging.info(f"\n{method_name} (Actual selection: {selected_method}, Only using moving targets):")
@@ -207,6 +213,7 @@ def enhanced_fusion_with_adaptive(frame1, frame2, affine_matrices, confidences, 
     Adaptive fusion scheme, including detailed matrix information, used for dataset preprocessing.
     """
     height, width = frame2.shape[:2]
+    close_demo = np.zeros((height, width), dtype=np.uint8)
     fusion_results = {}
     
     # Filter moving targets (only for adaptive methods)
@@ -274,7 +281,7 @@ def enhanced_fusion_with_adaptive(frame1, frame2, affine_matrices, confidences, 
         use_matrices = moving_matrices
         use_confidences = moving_confidences
         fused_matrix, fusion_info = adaptive_fusion_strategy(
-            moving_matrices, moving_confidences
+            moving_matrices, moving_confidences, motion_patterns=motion_patterns
         )
         selected_method = fusion_info.get('selected_method', 'unknown')
         logging.info(f"\n{method_name} (Actual selection: {selected_method}, Only using moving targets):")
@@ -341,24 +348,40 @@ def enhanced_fusion_with_adaptive(frame1, frame2, affine_matrices, confidences, 
             logging.info(f"  Number of matrices used: {fusion_info.get('num_matrices', len(moving_matrices))}")
             logging.info(f"  Motion pixel ratio: {motion_ratio:.2f}%")
             logging.info(f"  Total motion pixels: {motion_pixels}")  
-    except Exception as e:
-        logging.error(f"  Error: {e}")
+    except (ValueError, np.linalg.LinAlgError, cv2.error) as error:
+        logging.error("Adaptive fusion failed; returning an empty mask: %s", error)
     
     return close_demo
 
-def calculate_adaptive_affine_transform(image_dir, gap = 1):
+def calculate_adaptive_affine_transform(image_dir, gap=1, output_dir=None):
     """
     Calculate adaptive affine transform between all consecutive frames in the image directory.
-    image_dir: Image directory containing multiple consecutive frame images.
-    gap: Interval between adjacent frames.
+    image_dir: Directory containing one consecutive image sequence.
+    gap: Interval between adjacent frames. Must be a positive integer.
+    output_dir: Directory for generated masks. Defaults to ``image_dir.parent.parent / masks / image_dir.name``.
     """
-    image_list = os.listdir(image_dir)
+    image_dir = Path(image_dir).expanduser().resolve()
+    if not image_dir.is_dir():
+        raise NotADirectoryError(f"Sequence directory does not exist: {image_dir}")
+    if gap < 1:
+        raise ValueError("gap must be a positive integer")
+
+    if output_dir is None:
+        output_dir = default_mask_directory(image_dir)
+    output_dir = Path(output_dir).expanduser().resolve()
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    image_list = list(image_dir.iterdir())
+    supported_extensions = {".bmp", ".jpg", ".jpeg", ".png", ".tif", ".tiff"}
+    image_list = [path for path in image_list if path.is_file() and path.suffix.lower() in supported_extensions]
     # sort the image name 1.bmp 2.bmp ...
     try:
-        image_list = sorted(image_list, key=lambda x: int(os.path.splitext(x)[0]))
-    except:
-        image_list = sorted(image_list)
-    image_list = [os.path.join(image_dir, img_name) for img_name in image_list if img_name.endswith(".bmp") or img_name.endswith(".jpg")]
+        image_list = sorted(image_list, key=lambda path: int(path.stem))
+    except ValueError:
+        image_list = sorted(image_list, key=lambda path: path.name)
+
+    if len(image_list) <= gap:
+        raise ValueError(f"{image_dir} contains {len(image_list)} supported images; gap={gap} requires at least {gap + 1}")
     
     # Initialize tracker
     multi_tracker = MultiTracker(max_disappeared=10)
@@ -366,8 +389,8 @@ def calculate_adaptive_affine_transform(image_dir, gap = 1):
 
     for i in tqdm(range(len(image_list) - gap), desc="Processing images"):
         # Read two consecutive frames
-        frame1 = cv2.imread(image_list[i])
-        frame2 = cv2.imread(image_list[i + gap])
+        frame1 = cv2.imread(str(image_list[i]))
+        frame2 = cv2.imread(str(image_list[i + gap]))
         """
         Since some frames in the dataset may be deleted, there may be cases where the difference between frames is too large.
         """
@@ -392,10 +415,8 @@ def calculate_adaptive_affine_transform(image_dir, gap = 1):
                 If the previous frame also has no box, it means there is no texture information currently.
                 When no box can be detected, degrade to simple frame difference method.
                 """
-                mask_path = image_list[i + gap].replace("images", "masks" + str(gap)).replace(".jpg", "_mask.jpg").replace(".bmp", "_mask.jpg")
-                if not os.path.exists(os.path.dirname(mask_path)):
-                    os.makedirs(os.path.dirname(mask_path))
-                cv2.imwrite(mask_path, close_demo)
+                mask_path = output_dir / f"{image_list[i + gap].stem}_mask{image_list[i + gap].suffix}"
+                cv2.imwrite(str(mask_path), close_demo)
                 logging.warning(f"No boxes detected in frame {i+gap} and no previous boxes available. ")
                 logging.info(f"No moving : save to {mask_path}. Skipping.")
                 continue
@@ -434,62 +455,54 @@ def calculate_adaptive_affine_transform(image_dir, gap = 1):
         showframe = cv2.addWeighted(showframe, 0.7, thresh_mask, 0.3, 0)
 
         # save mask
-        mask_path = image_list[i + gap].replace("images", "masks" + str(gap)).replace(".jpg", "_mask.jpg").replace(".bmp", "_mask.jpg")
-        if not os.path.exists(os.path.dirname(mask_path)):
-            os.makedirs(os.path.dirname(mask_path))
-        cv2.imwrite(mask_path, close_demo)
+        mask_path = output_dir / f"{image_list[i + gap].stem}_mask{image_list[i + gap].suffix}"
+        cv2.imwrite(str(mask_path), close_demo)
         logging.info(f"save to {mask_path}. Skipping.")
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Generate RTPG temporal-prior masks for image sequences.")
+    parser.add_argument("--input-dir", type=Path, required=True,
+                        help="Directory containing sequence subdirectories, or one sequence with --single-sequence.")
+    parser.add_argument("--output-dir", type=Path, default=None,
+                        help="Output root. Default: a masks directory next to the input images directory.")
+    parser.add_argument("--gap", type=int, default=1, help="Frame interval (default: 1).")
+    parser.add_argument("--single-sequence", action="store_true",
+                        help="Treat --input-dir itself as one sequence instead of a sequence root.")
+    parser.add_argument("--log-file", type=Path, default=None,
+                        help="Optional log file. Logs are written to stderr by default.")
+    return parser.parse_args()
+
+
+def main():
+    args = parse_args()
+    if args.log_file:
+        args.log_file = args.log_file.expanduser().resolve()
+        args.log_file.parent.mkdir(parents=True, exist_ok=True)
+    logging.basicConfig(
+        filename=str(args.log_file) if args.log_file else None,
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    input_dir = args.input_dir.expanduser().resolve()
+    if not input_dir.is_dir():
+        raise NotADirectoryError(f"Input directory does not exist: {input_dir}")
+    if args.gap < 1:
+        raise ValueError("--gap must be a positive integer")
+
+    output_root = (args.output_dir.expanduser().resolve() if args.output_dir else
+                   default_mask_directory(input_dir))
+    sequence_dirs = [input_dir] if args.single_sequence else sorted(
+        path for path in input_dir.iterdir() if path.is_dir()
+    )
+    if not sequence_dirs:
+        raise ValueError(f"No sequence directories found under {input_dir}; use --single-sequence for one sequence")
+
+    for sequence_dir in sequence_dirs:
+        sequence_output = output_root if args.single_sequence else output_root / sequence_dir.name
+        logging.warning(f"Processing directory: {sequence_dir}")
+        calculate_adaptive_affine_transform(sequence_dir, args.gap, sequence_output)
+
+
 if __name__ == "__main__":
-    
-    """
-    Process an entire image directory, which contains subdirectories of multiple consecutive frame images.
-    Directory structure:
-    root_dir/
-        ├── sequence_1/
-        │   ├── img_0001.png
-        │   ├── img_0002.png
-        │   └── ...
-        ├── sequence_2/
-        │   ├── img_0001.png
-        │   ├── img_0002.png
-        │   └── ...
-        └── ...
-    """            
-    root_dir = r"C:\Users\w8457\Desktop\MISA\datasets\images"
-    sequence_list = sorted(glob.glob(os.path.join(root_dir, "*")))
-
-    """
-    gap represents the interval between adjacent frames.
-    For example, gap=1 means calculating affine transform between adjacent frames.
-    gap=2 means calculating affine transform every other frame.
-    """
-    gap = 1
-    
-    """
-    Process each subdirectory
-    """
-    for image_dir in sequence_list:
-        # image_dir = os.path.join(image_dir, "images")
-        """
-        Check if it is a folder, skip if not
-        """
-        if not os.path.isdir(image_dir):
-            continue
-        
-        """
-        Check if the mask+gap folder already exists, skip if so
-        """
-        mask_dir = image_dir.replace("images", "masks")
-        if os.path.exists(mask_dir):
-            logging.warning(f"Mask directory {mask_dir} already exists. Skipping {image_dir}.")
-            continue
-
-        logging.warning(f"Processing directory: {image_dir}")
-        calculate_adaptive_affine_transform(image_dir, gap)
-    
-    # second_dir = r"D:\DataSet\3rd_Anti-UAV_train_val\images\val"
-    # second_list = sorted(glob.glob(os.path.join(second_dir, "*")))
-    # for image_dir in second_list:
-    #     logging.info(f"Processing directory: {image_dir}")
-    #     single_image_calculate_affine_transform(image_dir)
+    main()

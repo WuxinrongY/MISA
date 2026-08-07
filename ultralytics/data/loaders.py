@@ -15,7 +15,7 @@ import requests
 import torch
 from PIL import Image
 
-from ultralytics.data.utils import IMG_FORMATS, VID_FORMATS
+from ultralytics.data.utils import IMG_FORMATS, VID_FORMATS, img2prior_path
 from ultralytics.utils import LOGGER, is_colab, is_kaggle, ops
 from ultralytics.utils.checks import check_requirements
 
@@ -343,10 +343,13 @@ class LoadImages:
                 raise FileNotFoundError(f'Image Not Found {path}')
             s = f'image {self.count}/{self.nf} {path}: '
 
-            mask_path = path.replace("images", "masks")
+            mask_path = img2prior_path(path)
             im0_mask = cv2.imread(mask_path, cv2.IMREAD_GRAYSCALE)
             if im0_mask is None:
-                raise FileNotFoundError(f'mask Not Found {path}')
+                LOGGER.warning(f'RTPG prior not found for {path}; using a zero prior')
+                im0_mask = np.zeros(im0.shape[:2], dtype=np.uint8)
+            elif im0_mask.shape != im0.shape[:2]:
+                raise ValueError(f'RTPG prior shape {im0_mask.shape} does not match image shape {im0.shape[:2]}: {mask_path}')
             im0 = np.concatenate([im0, im0_mask[:,:,np.newaxis]], axis=2)
 
         return [path], [im0], self.cap, s

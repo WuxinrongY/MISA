@@ -35,6 +35,19 @@ def img2label_paths(img_paths):
     return [sb.join(x.rsplit(sa, 1)).rsplit('.', 1)[0] + '.txt' for x in img_paths]
 
 
+def img2prior_path(image_path):
+    """Map ``images/.../frame.ext`` to ``masks/.../frame_mask.ext``."""
+    path = Path(image_path)
+    parts = list(path.parts)
+    try:
+        image_index = len(parts) - 1 - parts[::-1].index('images')
+    except ValueError as error:
+        raise ValueError(f"Image path must contain an 'images' directory: {image_path}") from error
+    parts[image_index] = os.getenv('MISA_MASK_DIRNAME', 'masks')
+    parts[-1] = f'{path.stem}_mask{path.suffix}'
+    return str(Path(*parts))
+
+
 def get_hash(paths):
     """Returns a single hash value of a list of paths (files or dirs)."""
     size = sum(os.path.getsize(p) for p in paths if os.path.exists(p))  # sizes
