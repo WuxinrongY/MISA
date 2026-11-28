@@ -187,10 +187,12 @@ MISA_MASK_DIRNAME=masks python tools.py --mode train \
 If you find this work useful in your research, please cite:
 
 ```bibtex
-@article{misa,
-  author  = {Xinrong Wu and Fan Wang and Ying Zhou and Xinggang Hu and Min Nuo and Yiheng Sun and Xiaopeng Hu},
-  title   = {MISA: Multi-Frame Infrared Spatiotemporal Aggregation for Small Target Detection under Imperfect Inter-Frame Correspondence},
-  note    = {Citation metadata will be added after publication}
+@article{wu2026misa,
+  title={MISA: Multi-Frame Infrared Spatiotemporal Aggregation for Small Target Detection under Imperfect Inter-Frame Correspondence},
+  author={Wu, Xinrong and Wang, Fan and Zhou, Ying and Hu, Xinggang and Nuo, Min and Sun, Yiheng and Hu, Xiaopeng},
+  journal={IEEE Journal of Selected Topics in Applied Earth Observations and Remote Sensing},
+  year={2026},
+  publisher={IEEE}
 }
 ```
 
