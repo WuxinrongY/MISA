@@ -26,6 +26,17 @@ The RTPG preprocessing pipeline is implemented by `RTPG.py` and `RTPG_tracking.p
 
 The reported online pipeline uses only past and current frames. Its runtime includes both CPU-side RTPG and GPU-side detection.
 
+## Pretrained weights
+
+Download the paper checkpoints from [Google Drive](https://drive.google.com/drive/folders/1-DFRKTfrUFG-HUHdbCJQBLaH3VJBAJMV).
+
+| Model | Dataset | Frame gap | Filename |
+|---|---|---:|---|
+| MISA-R18 | IRDST | 1 | `MISA-R18-IRDST-GAP1.pt` |
+| MISA-YOLO11 | IRDST | 1 | `MISA-YOLO11-IRDST-GAP1.pt` |
+| MISA-R18 | 3rd Anti-UAV | 2 | `MISA-R18-3rdUAV-GAP2.pt` |
+| MISA-YOLO11 | 3rd Anti-UAV | 2 | `MISA-YOLO11-3rdUAV-GAP2.pt` |
+
 ## Installation
 
 ### Prerequisites
@@ -185,7 +196,7 @@ If you find this work useful in your research, please cite:
 
 ## Reproducibility notes
 
-- This repository does not include datasets or trained weights. Supply their paths through the command-line options above.
+- Datasets are not included. Trained weights are available from the Google Drive link above.
 - The bundled `ultralytics/` tree is a modified Ultralytics 8.0.201 codebase. See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 - Generated masks, training runs, datasets, and model weights are excluded by `.gitignore`.
 
